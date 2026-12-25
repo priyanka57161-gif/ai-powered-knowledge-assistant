@@ -1,15 +1,21 @@
 from pathlib import Path
+from uuid import uuid4
+
 from fastapi import FastAPI, UploadFile, File, HTTPException
+
 from app.document_processor import (
     extract_text_from_pdf,
     split_text_into_chunks
 )
+from app.qa_engine import QAEngine
 
 app = FastAPI(
     title="AI Knowledge Base Assistant",
-    description="AI-powered PDF document processing API",
+    description="RAG-based document question answering API",
     version="1.0.0"
 )
+
+qa_engine = QAEngine()
 
 UPLOAD_DIR = Path("data/uploads")
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
@@ -58,7 +64,7 @@ async def upload_document(file: UploadFile = File(...)):
         )
 
     safe_filename = Path(file.filename).name
-    file_path = UPLOAD_DIR / safe_filename
+    file_path = UPLOAD_DIR / f"{uuid4().hex}.pdf"
 
     try:
         file_path.write_bytes(content)
@@ -73,11 +79,19 @@ async def upload_document(file: UploadFile = File(...)):
 
         chunks = split_text_into_chunks(extracted_text)
 
+        document_id = uuid4().hex
+
+        stored_chunks = qa_engine.add_document(
+            chunks,
+            document_id
+        )
+
         return {
             "filename": safe_filename,
+            "document_id": document_id,
             "total_characters": len(extracted_text),
-            "total_chunks": len(chunks),
-            "status": "processed successfully"
+            "total_chunks": stored_chunks,
+            "status": "processed and stored successfully"
         }
 
     except HTTPException:
@@ -92,3 +106,22 @@ async def upload_document(file: UploadFile = File(...)):
     finally:
         if file_path.exists():
             file_path.unlink()
+
+
+@app.get("/ask")
+def ask_question(question: str):
+
+    try:
+        return qa_engine.answer_question(question)
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        ) from error
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail="Question processing failed"
+        ) from error
