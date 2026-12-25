@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 from uuid import uuid4
 
@@ -9,6 +10,9 @@ from app.document_processor import (
 )
 from app.qa_engine import QAEngine
 
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="AI Knowledge Base Assistant",
@@ -44,39 +48,25 @@ def home():
 
 @app.get("/health")
 def health_check():
-    return {
-        "status": "healthy"
-    }
+    return {"status": "healthy"}
 
 
 @app.post("/upload")
 def upload_document(file: UploadFile = File(...)):
 
     if not file.filename or not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(
-            status_code=400,
-            detail="Only PDF files are supported"
-        )
+        raise HTTPException(400, "Only PDF files are supported")
 
     content = file.file.read(MAX_FILE_SIZE + 1)
 
     if not content:
-        raise HTTPException(
-            status_code=400,
-            detail="Uploaded PDF is empty"
-        )
+        raise HTTPException(400, "Uploaded PDF is empty")
 
     if len(content) > MAX_FILE_SIZE:
-        raise HTTPException(
-            status_code=413,
-            detail="File size must not exceed 10 MB"
-        )
+        raise HTTPException(413, "File size must not exceed 10 MB")
 
     if not content.startswith(b"%PDF-"):
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid PDF file"
-        )
+        raise HTTPException(400, "Invalid PDF file")
 
     safe_filename = Path(file.filename).name
     file_path = UPLOAD_DIR / f"{uuid4().hex}.pdf"
@@ -87,24 +77,17 @@ def upload_document(file: UploadFile = File(...)):
         extracted_text = extract_text_from_pdf(str(file_path))
 
         if not extracted_text or not extracted_text.strip():
-            raise HTTPException(
-                status_code=400,
-                detail="No readable text found in PDF"
-            )
+            raise HTTPException(400, "No readable text found in PDF")
 
         chunks = split_text_into_chunks(extracted_text)
 
         if not chunks:
-            raise HTTPException(
-                status_code=400,
-                detail="Unable to create document chunks"
-            )
+            raise HTTPException(400, "Unable to create document chunks")
 
         document_id = uuid4().hex
 
         stored_chunks = get_qa_engine().add_document(
-            chunks,
-            document_id
+            chunks, document_id
         )
 
         return {
@@ -118,11 +101,12 @@ def upload_document(file: UploadFile = File(...)):
     except HTTPException:
         raise
 
-    except Exception as error:
+    except Exception:
+        logger.exception("PDF upload processing failed")
         raise HTTPException(
             status_code=500,
             detail="Document processing failed"
-        ) from error
+        )
 
     finally:
         if file_path.exists():
@@ -136,13 +120,15 @@ def ask_question(question: str):
         return get_qa_engine().answer_question(question)
 
     except ValueError as error:
+        logger.exception("Question validation failed")
         raise HTTPException(
             status_code=400,
             detail=str(error)
-        ) from error
+        )
 
-    except Exception as error:
+    except Exception:
+        logger.exception("Gemini question processing failed")
         raise HTTPException(
             status_code=500,
-            detail="Question processing failed"
-        ) from error
+            detail="Question processing failed. Check Render application logs."
+        )
