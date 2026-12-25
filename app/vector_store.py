@@ -1,49 +1,22 @@
-
-from pathlib import Path
-
-import chromadb
-from sentence_transformers import SentenceTransformer
+import re
+import math
+from collections import Counter
 
 
 class VectorStore:
     def __init__(self):
-        self.db_path = Path("data/chroma_db")
-        self.db_path.mkdir(parents=True, exist_ok=True)
-
-        self.client = chromadb.PersistentClient(
-            path=str(self.db_path)
-        )
-
-        self.collection = self.client.get_or_create_collection(
-            name="knowledge_base"
-        )
-
-        self.embedding_model = SentenceTransformer(
-            "sentence-transformers/all-MiniLM-L6-v2"
-        )
+        self.documents = []
 
     def add_documents(self, chunks, document_id):
         if not chunks:
             raise ValueError("No document chunks provided.")
 
-        embeddings = self.embedding_model.encode(
-            chunks
-        ).tolist()
-
-        ids = [
-            f"{document_id}_{index}"
-            for index in range(len(chunks))
-        ]
-
-        self.collection.upsert(
-            ids=ids,
-            documents=chunks,
-            embeddings=embeddings,
-            metadatas=[
-                {"document_id": document_id}
-                for _ in chunks
-            ]
-        )
+        for index, chunk in enumerate(chunks):
+            self.documents.append({
+                "id": f"{document_id}_{index}",
+                "document_id": document_id,
+                "text": chunk
+            })
 
         return len(chunks)
 
@@ -51,19 +24,56 @@ class VectorStore:
         if not query or not query.strip():
             raise ValueError("Search query cannot be empty.")
 
-        if self.collection.count() == 0:
+        if not self.documents:
             return []
 
-        query_embedding = self.embedding_model.encode(
-            [query]
-        ).tolist()
+        def tokenize(text):
+            return re.findall(r"\b[a-zA-Z0-9]+\b", text.lower())
 
-        results = self.collection.query(
-            query_embeddings=query_embedding,
-            n_results=min(n_results, self.collection.count())
+        query_words = tokenize(query)
+
+        if not query_words:
+            return []
+
+        document_tokens = [
+            tokenize(item["text"])
+            for item in self.documents
+        ]
+
+        document_frequency = Counter()
+
+        for words in document_tokens:
+            document_frequency.update(set(words))
+
+        total_documents = len(document_tokens)
+        query_counts = Counter(query_words)
+        scored_documents = []
+
+        for item, words in zip(self.documents, document_tokens):
+            word_counts = Counter(words)
+            score = 0.0
+
+            for word, query_count in query_counts.items():
+                if word in word_counts:
+                    idf = math.log(
+                        1 + total_documents /
+                        (1 + document_frequency[word])
+                    )
+                    score += (
+                        query_count *
+                        word_counts[word] *
+                        idf
+                    )
+
+            if score > 0:
+                scored_documents.append((score, item["text"]))
+
+        scored_documents.sort(
+            key=lambda item: item[0],
+            reverse=True
         )
 
-        documents = results.get("documents", [[]])[0]
-
-        return documents
-
+        return [
+            text
+            for score, text in scored_documents[:n_results]
+        ]
