@@ -10,14 +10,10 @@ class QAEngine:
         self.vector_store = VectorStore()
 
         api_key = os.getenv("GEMINI_API_KEY")
-
         self.client = genai.Client(api_key=api_key) if api_key else None
 
     def add_document(self, chunks, document_id):
-        return self.vector_store.add_documents(
-            chunks,
-            document_id
-        )
+        return self.vector_store.add_documents(chunks, document_id)
 
     def answer_question(self, question):
         if not question or not question.strip():
@@ -43,9 +39,8 @@ class QAEngine:
         prompt = f"""
 You are a helpful document question-answering assistant.
 
-Answer the user's question using ONLY the context below.
-
-If the answer is not available in the context, clearly say:
+Answer using ONLY the context below.
+If the answer is unavailable, say:
 "I could not find this information in the uploaded document."
 
 Do not make up facts.
@@ -60,7 +55,7 @@ Answer:
 """
 
         response = self.client.models.generate_content(
-            model="gemini-3.8-flash",
+            model="gemini-2.5-flash",
             contents=prompt
         )
 
