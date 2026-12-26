@@ -5,3 +5,5 @@ pypdf
 python-multipart
 python-dotenv
 google-genai
+pytest
+httpx
